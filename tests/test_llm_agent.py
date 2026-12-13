@@ -7,7 +7,7 @@ import pytest
 
 from utils import config
 from utils import llm_agent as agent
-from utils.prompts import evidence, payload
+from utils.prompts import evidence, payload, response_format
 
 
 @pytest.fixture
@@ -119,3 +119,45 @@ def test_unknown_evidence(sdk, data):
     message.content = json.dumps(choices)
     with pytest.raises(ValueError, match="malformed"):
         agent.insights(data, {})
+
+
+def test_structured_report_includes_all_years(sdk, data):
+    api = sdk[1]
+    api.models.list.return_value.data[0].supported_parameters = ["structured_outputs"]
+    menu = evidence(data)
+    choices = {title: list(items)[:2] for title, items in menu.items()}
+    annual = "Year-over-Year Comparison"
+    choices[annual] = list(reversed(menu[annual]))
+    api.chat.completions.create.return_value.choices[0].message.content = json.dumps(
+        choices
+    )
+    result = agent.insights(data, {})
+    schema = api.chat.completions.create.call_args.kwargs["response_format"][
+        "json_schema"
+    ]
+    assert schema["strict"] is True
+    assert schema["schema"]["required"] == list(menu)
+    assert schema["schema"]["additionalProperties"] is False
+    properties = schema["schema"]["properties"]
+    assert properties[annual]["minItems"] == properties[annual]["maxItems"] == 4
+    for title, items in menu.items():
+        if items:
+            assert properties[title]["items"]["enum"] == list(items)
+    assert result["report"].count("####") == 7
+    assert all(line in result["report"] for line in menu[annual].values())
+
+
+def test_empty_evidence_allows_only_empty_array():
+    schema = response_format({"Bearish Seasonality": {}})["json_schema"]["schema"]
+    section = schema["properties"]["Bearish Seasonality"]
+    assert section["minItems"] == section["maxItems"] == 0
+    assert "enum" not in section["items"]
+
+
+def test_json_only_model(sdk, data):
+    api = sdk[1]
+    api.models.list.return_value.data[0].supported_parameters = ["response_format"]
+    agent.insights(data, {})
+    options = api.chat.completions.create.call_args.kwargs
+    assert options["response_format"] == {"type": "json_object"}
+    assert options["model"] == "openai/test"

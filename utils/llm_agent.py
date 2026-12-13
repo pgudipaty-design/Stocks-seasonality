@@ -8,7 +8,7 @@ import openai
 from openai import OpenAI
 
 from .config import AI_TTL, ENDPOINT, Settings, settings
-from .prompts import SYSTEM, VERSION, evidence, payload, render
+from .prompts import SYSTEM, VERSION, evidence, payload, render, response_format
 
 log = logging.getLogger(__name__)
 
@@ -50,10 +50,17 @@ ERRORS = {
 def request(cfg: Settings, data: str, menu: dict) -> dict:
     """Verify model availability and restrict display to validated evidence."""
     with client_for(cfg) as client:
-        if cfg.model not in {m.id for m in client.models.list().data}:
+        models = {m.id: m for m in client.models.list().data}
+        if cfg.model not in models:
             raise ReportError(
                 "Configured model unavailable. Check OPENROUTER_MODEL on OpenRouter."
             )
+        supported = getattr(models[cfg.model], "supported_parameters", None) or []
+        options = {}
+        if "structured_outputs" in supported:
+            options["response_format"] = response_format(menu)
+        elif "response_format" in supported:
+            options["response_format"] = {"type": "json_object"}
         response = client.chat.completions.create(
             model=cfg.model,
             messages=[
@@ -65,6 +72,7 @@ def request(cfg: Settings, data: str, menu: dict) -> dict:
             extra_body={
                 "provider": {"require_parameters": True, "allow_fallbacks": False}
             },
+            **options,
         )
     try:
         report = render(response.choices[0].message.content, menu)
