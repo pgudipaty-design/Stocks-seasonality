@@ -1,0 +1,8 @@
+[theme]
+primaryColor = "#0d9488"
+
+[server]
+headless = true
+
+[client]
+showErrorDetails = "none"
